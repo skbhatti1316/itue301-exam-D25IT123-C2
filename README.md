@@ -23,9 +23,9 @@ Task 1 and Task 2 frontend implementation completed.
 | Build | Main JS bundle size |
 |---|---|
 | Before lazy loading | 271.13 kB (gzip: 85.47 kB) |
-| After lazy loading | 274.56 kB (gzip: 86.60 kB) |
+| After lazy loading | 277.00 kB (gzip: 87.10 kB) |
 
-- Separate `AgentPanel` chunk: `dist/assets/AgentPanel-BoOA8nlP.js` (`3.97 kB`, gzip: `1.41 kB`)
+- Separate `AgentPanel` chunk: `dist/assets/AgentPanel-BXA88C3b.js` (`6.37 kB`, gzip: `1.99 kB`)
 
 ## Task 3 — REST API and JWT Authentication
 
@@ -183,3 +183,16 @@ Measured from live server `requestLogger` timings across 6 requests (`PATCH /api
 
 ### Scaling Analysis — Three Backend Instances
 If three SwiftParcel backend instances run behind a load balancer, each process has its own isolated `node-cache`, so an agent updating a hub on Instance A only invalidates Instance A's memory while Instances B and C continue serving stale hub data until TTL expiry. Similarly, an in-process `EventEmitter` only exists inside the single Node.js process that emitted the event, meaning notifications are not distributed across instances and are lost if that process crashes before the 2-second task finishes. To scale horizontally with stateless service design, backend instances should not depend on local process memory for shared state or background work: replace `node-cache` with a shared **Redis** cache and replace in-process `EventEmitter` with a durable message broker such as **RabbitMQ** or **Kafka**.
+
+## Separate Agent Registration, Login & Dashboard
+
+### Agent Authentication Endpoints
+- `POST /api/v1/auth/agent/register` (Public): Registers a delivery agent with `name`, `email`, `phone`, `password`, `confirmPassword`, and optional `agentId` (auto-generated as `AGT-...` if left blank). Always assigns `role: "agent"` on the server, checks duplicate email and `agentId` (`409`), and hashes passwords with `bcrypt`.
+- `POST /api/v1/auth/agent/login` (Public): Authenticates an agent by email and password, rejects customer accounts with HTTP `403`, and issues a 1-hour JWT `{ id, role: "agent" }`.
+- `GET /api/v1/parcels` (Agent only — `authGuard`, `authorize('agent')`): Lists all parcels newest first (with optional `?trackingId=` filter) and safe customer/origin-hub details for the Agent Dashboard.
+
+### Using Agent Registration & Login in the UI
+1. Open `http://localhost:5173/` and select the **Agent** tab at the top of the sign-in card.
+2. Click **"New agent? Register Agent Account"** and enter Full Name, Phone Number, optional Agent ID (leave blank to auto-generate), Email, Password, and Confirm Password.
+3. Submit to create the agent account, then sign in on the **Agent** tab with your registered email and password.
+4. You will be redirected to `/agent` (**Agent Panel**), where you can view all parcels, search by Tracking ID, advance parcel status step-by-step (`booked` → `in-transit` → `out-for-delivery` → `delivered`), and toggle courier hub availability.

@@ -84,6 +84,38 @@ async function createParcel(req, res, next) {
 }
 
 /**
+ * Lists all parcels for agents, newest first, with optional trackingId search
+ * and populated customer + originHub details (no password fields).
+ */
+async function getAllParcels(req, res, next) {
+  try {
+    const filter = {};
+    if (
+      typeof req.query.trackingId === "string" &&
+      req.query.trackingId.trim()
+    ) {
+      const escaped = req.query.trackingId
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      filter.trackingId = { $regex: escaped, $options: "i" };
+    }
+
+    const parcels = await Parcel.find(filter)
+      .populate("customerId", "name email phone")
+      .populate("originHubId", "name city")
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      count: parcels.length,
+      parcels,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
  * Lists parcels belonging to the authenticated customer, newest first,
  * with originHubId populated (name and city only).
  */
@@ -181,6 +213,8 @@ async function updateParcelStatus(req, res, next) {
 
     parcel.status = status;
     await parcel.save();
+    await parcel.populate("customerId", "name email phone");
+    await parcel.populate("originHubId", "name city");
 
     return res.status(200).json({
       success: true,
@@ -193,6 +227,7 @@ async function updateParcelStatus(req, res, next) {
 
 module.exports = {
   createParcel,
+  getAllParcels,
   getMyParcels,
   cancelParcel,
   updateParcelStatus,

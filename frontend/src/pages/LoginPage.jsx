@@ -5,15 +5,20 @@ import { useAuth } from "../context/AuthContext";
 const API_URL = import.meta.env.VITE_API_URL;
 
 /**
- * Authenticates users against /api/v1/auth/login and supports
- * new customer registration via /api/v1/auth/register.
+ * Provides separate Customer and Agent authentication tabs
+ * for registration and login against the Express JWT backend.
  */
 function LoginPage() {
+  const [accountType, setAccountType] = useState("customer");
   const [isRegisterMode, setIsRegisterMode] = useState(false);
+
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [agentId, setAgentId] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -21,10 +26,21 @@ function LoginPage() {
   const { token, role: activeRole, customer, login } = useAuth();
   const navigate = useNavigate();
 
+  function switchAccountType(nextType) {
+    setAccountType(nextType);
+    setIsRegisterMode(false);
+    setError("");
+    setSuccessMessage("");
+    setPassword("");
+    setConfirmPassword("");
+  }
+
   function toggleMode() {
     setIsRegisterMode((prev) => !prev);
     setError("");
     setSuccessMessage("");
+    setPassword("");
+    setConfirmPassword("");
   }
 
   async function handleSubmit(event) {
@@ -36,9 +52,22 @@ function LoginPage() {
       return;
     }
 
-    if (isRegisterMode && (!name.trim() || !phone.trim())) {
-      setError("Please enter your name and phone number.");
-      return;
+    if (isRegisterMode) {
+      if (!name.trim() || !phone.trim()) {
+        setError("Please enter your full name and phone number.");
+        return;
+      }
+
+      if (accountType === "agent") {
+        if (!confirmPassword) {
+          setError("Please confirm your password.");
+          return;
+        }
+        if (password !== confirmPassword) {
+          setError("Password and confirm password do not match.");
+          return;
+        }
+      }
     }
 
     setError("");
@@ -46,57 +75,109 @@ function LoginPage() {
     setSubmitting(true);
 
     try {
-      if (isRegisterMode) {
-        const res = await fetch(`${API_URL}/api/v1/auth/register`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: name.trim(),
-            email: email.trim(),
-            password,
-            phone: phone.trim(),
-          }),
-        });
+      if (accountType === "customer") {
+        if (isRegisterMode) {
+          const res = await fetch(`${API_URL}/api/v1/auth/register`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: name.trim(),
+              email: email.trim(),
+              password,
+              phone: phone.trim(),
+            }),
+          });
 
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          throw new Error(
-            data?.message || "Registration failed. Please try again."
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(
+              data?.message || "Registration failed. Please try again."
+            );
+          }
+
+          setSuccessMessage(
+            "Customer account created! Please sign in with your credentials."
           );
-        }
-
-        setSuccessMessage(
-          "Account created successfully! Please sign in with your credentials."
-        );
-        setIsRegisterMode(false);
-        setPassword("");
-      } else {
-        const res = await fetch(`${API_URL}/api/v1/auth/login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: email.trim(),
-            password,
-          }),
-        });
-
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          throw new Error(
-            data?.message || "Invalid email or password."
-          );
-        }
-
-        login({
-          customer: data.customer,
-          token: data.token,
-          role: data.customer.role,
-        });
-
-        if (data.customer.role === "agent") {
-          navigate("/agent");
+          setIsRegisterMode(false);
+          setPassword("");
         } else {
-          navigate("/my-parcels");
+          const res = await fetch(`${API_URL}/api/v1/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: email.trim(),
+              password,
+            }),
+          });
+
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(data?.message || "Invalid email or password.");
+          }
+
+          login({
+            customer: data.customer,
+            token: data.token,
+            role: data.customer.role,
+          });
+
+          if (data.customer.role === "agent") {
+            navigate("/agent");
+          } else {
+            navigate("/my-parcels");
+          }
+        }
+      } else {
+        if (isRegisterMode) {
+          const res = await fetch(`${API_URL}/api/v1/auth/agent/register`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: name.trim(),
+              email: email.trim(),
+              phone: phone.trim(),
+              password,
+              confirmPassword,
+              agentId: agentId.trim() || undefined,
+            }),
+          });
+
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(
+              data?.message || "Agent registration failed. Please try again."
+            );
+          }
+
+          setSuccessMessage(
+            `Agent account created! Assigned Agent ID: ${data.agent.agentId}. Please sign in.`
+          );
+          setIsRegisterMode(false);
+          setPassword("");
+          setConfirmPassword("");
+          setAgentId("");
+        } else {
+          const res = await fetch(`${API_URL}/api/v1/auth/agent/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: email.trim(),
+              password,
+            }),
+          });
+
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(data?.message || "Invalid agent credentials.");
+          }
+
+          login({
+            customer: data.agent,
+            token: data.token,
+            role: data.agent.role,
+          });
+
+          navigate("/agent");
         }
       }
     } catch (err) {
@@ -106,15 +187,46 @@ function LoginPage() {
     }
   }
 
+  const heading =
+    accountType === "agent"
+      ? isRegisterMode
+        ? "Agent Registration"
+        : "Agent Sign In"
+      : isRegisterMode
+        ? "Create Customer Account"
+        : "Sign in to SwiftParcel";
+
+  const subtitle =
+    accountType === "agent"
+      ? "Delivery agents can manage parcel status updates and courier hubs."
+      : "Book couriers, track shipments, and manage your parcel deliveries.";
+
   return (
     <section className="page-container auth-page">
       <div className="card auth-card">
-        <h1 className="page-title">
-          {isRegisterMode ? "Create SwiftParcel Account" : "Sign in to SwiftParcel"}
-        </h1>
-        <p className="page-subtitle">
-          Book couriers, track shipments, or manage parcel status updates.
-        </p>
+        <div className="auth-tabs" role="tablist" aria-label="Account type">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={accountType === "customer"}
+            className={`auth-tab ${accountType === "customer" ? "active" : ""}`}
+            onClick={() => switchAccountType("customer")}
+          >
+            Customer
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={accountType === "agent"}
+            className={`auth-tab ${accountType === "agent" ? "active" : ""}`}
+            onClick={() => switchAccountType("agent")}
+          >
+            Agent
+          </button>
+        </div>
+
+        <h1 className="page-title">{heading}</h1>
+        <p className="page-subtitle">{subtitle}</p>
 
         {token && (
           <div className="info-banner">
@@ -155,6 +267,21 @@ function LoginPage() {
                   required
                 />
               </div>
+
+              {accountType === "agent" && (
+                <div className="form-group">
+                  <label htmlFor="register-agent-id">
+                    Agent ID (optional — auto-generated if blank)
+                  </label>
+                  <input
+                    id="register-agent-id"
+                    type="text"
+                    value={agentId}
+                    onChange={(e) => setAgentId(e.target.value)}
+                    placeholder="e.g. AGT-1001 or leave blank"
+                  />
+                </div>
+              )}
             </>
           )}
 
@@ -165,7 +292,11 @@ function LoginPage() {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="e.g. customer@charusat.edu.in"
+              placeholder={
+                accountType === "agent"
+                  ? "e.g. agent@swiftparcel.com"
+                  : "e.g. customer@charusat.edu.in"
+              }
               required
             />
           </div>
@@ -182,6 +313,20 @@ function LoginPage() {
             />
           </div>
 
+          {isRegisterMode && accountType === "agent" && (
+            <div className="form-group">
+              <label htmlFor="register-confirm-password">Confirm Password</label>
+              <input
+                id="register-confirm-password"
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
+                required
+              />
+            </div>
+          )}
+
           {error && (
             <p className="form-error" role="alert">
               {error}
@@ -197,9 +342,13 @@ function LoginPage() {
               ? isRegisterMode
                 ? "Creating account…"
                 : "Signing in…"
-              : isRegisterMode
-                ? "Create Account"
-                : "Sign In"}
+              : accountType === "agent"
+                ? isRegisterMode
+                  ? "Register as Agent"
+                  : "Agent Sign In"
+                : isRegisterMode
+                  ? "Create Customer Account"
+                  : "Sign In"}
           </button>
 
           <button
@@ -209,7 +358,9 @@ function LoginPage() {
           >
             {isRegisterMode
               ? "Already have an account? Sign In"
-              : "New customer? Create an account"}
+              : accountType === "agent"
+                ? "New agent? Register Agent Account"
+                : "New customer? Create an account"}
           </button>
         </form>
       </div>

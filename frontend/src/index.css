@@ -523,6 +523,63 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  padding: 0.3rem;
+  background-color: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 1.25rem;
+}
+
+.auth-tab {
+  padding: 0.55rem 0.75rem;
+  border: none;
+  border-radius: 7px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.auth-tab.active {
+  background-color: var(--primary);
+  color: #ffffff;
+}
+
+.agent-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.agent-toolbar h2 {
+  margin: 0;
+}
+
+.search-input {
+  min-width: 240px;
+  padding: 0.55rem 0.8rem;
+  font-size: 0.92rem;
+  color: var(--text-primary);
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.parcel-subvalue {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
 @media (max-width: 640px) {
   .form-row {
     grid-template-columns: 1fr;

@@ -30,6 +30,13 @@ const customerSchema = new mongoose.Schema(
       enum: ["customer", "agent", "admin"],
       default: "customer",
     },
+    agentId: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+      uppercase: true,
+    },
   },
   { timestamps: true }
 );
