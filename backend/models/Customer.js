@@ -23,12 +23,11 @@ const customerSchema = new mongoose.Schema(
     },
     phone: {
       type: String,
-      required: [true, "Phone number is required"],
       trim: true,
     },
     role: {
       type: String,
-      enum: ["customer", "agent"],
+      enum: ["customer", "agent", "admin"],
       default: "customer",
     },
   },

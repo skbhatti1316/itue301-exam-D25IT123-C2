@@ -10,7 +10,7 @@ function notFoundHandler(req, res) {
 
 /**
  * Global error handler registered last in server.js.
- * Returns structured JSON without exposing stack traces.
+ * Maps Mongoose and request errors to structured JSON without stack traces.
  */
 function errorHandler(err, req, res, next) {
   if (res.headersSent) {
@@ -25,30 +25,42 @@ function errorHandler(err, req, res, next) {
     });
   }
 
-  // Handle MongoDB duplicate key errors
+  // Handle MongoDB duplicate key errors (code 11000)
   if (err.code === 11000) {
+    const duplicateField = err.keyPattern
+      ? Object.keys(err.keyPattern)[0]
+      : null;
+
+    let message = "Duplicate resource already exists.";
+    if (duplicateField === "email") {
+      message = "Email already exists.";
+    } else if (duplicateField === "trackingId") {
+      message = "Tracking ID already exists.";
+    } else if (duplicateField) {
+      message = `${duplicateField} already exists.`;
+    }
+
     return res.status(409).json({
       success: false,
-      message: "Duplicate resource already exists.",
+      message,
     });
   }
 
-  // Handle Mongoose validation errors
+  // Handle Mongoose schema validation errors
   if (err.name === "ValidationError") {
-    const message = Object.values(err.errors)
-      .map((item) => item.message)
-      .join(", ");
+    const errors = Object.values(err.errors).map((item) => item.message);
     return res.status(400).json({
       success: false,
-      message: message || "Validation failed.",
+      message: "Validation failed.",
+      errors,
     });
   }
 
-  // Handle Mongoose invalid ObjectId cast errors
+  // Handle Mongoose invalid ObjectId CastError
   if (err.name === "CastError") {
     return res.status(400).json({
       success: false,
-      message: "Invalid ID format.",
+      message: "Invalid MongoDB ID supplied.",
     });
   }
 

@@ -72,3 +72,71 @@ Task 1 and Task 2 frontend implementation completed.
 
 This API reaches Level 2 because it uses dedicated resource URIs (`/api/v1/auth`, `/api/v1/hubs`, `/api/v1/parcels`) with appropriate HTTP methods (`GET`, `POST`, `PATCH`) and accurate HTTP status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`).
 It does not reach Level 3 because responses return JSON resource representations without HATEOAS hypermedia links describing follow-up actions.
+
+## Task 4 — MongoDB + Mongoose Schema Design, Validation and Business Rules
+
+### Mongoose Schemas
+
+1. **Customer (`backend/models/Customer.js`)**
+   - `name`: `String`, required
+   - `email`: `String`, required, unique, lowercase
+   - `password`: `String`, required, `select: false` (explicitly selected via `.select('+password')` only during login)
+   - `phone`: `String`
+   - `role`: `String`, enum `['customer', 'agent', 'admin']`, default `'customer'`
+   - `timestamps: true` (`createdAt`, `updatedAt`)
+
+2. **Hub (`backend/models/Hub.js`)**
+   - `name`: `String`, required
+   - `city`: `String`, required
+   - `pincode`: `String`, required, 6-digit regex `/^\d{6}$/`
+   - `isOperational`: `Boolean`, default `true`
+   - `timestamps: true`
+
+3. **Parcel (`backend/models/Parcel.js`)**
+   - `trackingId`: `String`, required, unique
+   - `customerId`: `ObjectId`, ref `'Customer'`, required
+   - `originHubId`: `ObjectId`, ref `'Hub'`, required
+   - `destinationCity`: `String`, required
+   - `weightKg`: `Number`, required, `min: 0.1`, `max: 30`
+   - `serviceType`: `String`, enum `['standard', 'express']`, default `'standard'`
+   - `charge`: `Number`, `min: 0`
+   - `status`: `String`, enum `['booked', 'in-transit', 'out-for-delivery', 'delivered', 'cancelled']`, default `'booked'`
+   - `timestamps: true`
+
+### Compound Index
+- `Parcel` defines `{ customerId: 1, createdAt: -1 }`.
+- This speeds up `GET /api/v1/parcels/my`, which filters by `customerId` and sorts newest parcels first (`createdAt: -1`), avoiding in-memory collection scans and redundant single-field indexes on `customerId`.
+
+### Hub Seed Instructions
+Run the idempotent seed script inside `backend/`:
+```bash
+npm run seed
+```
+This connects via `MONGO_URI` and inserts three hubs (`Anand Central Hub` - active, `Ahmedabad Express Hub` - active, `Surat South Hub` - `isOperational: false`) without duplicating hubs on re-runs or deleting customer/parcel records.
+To verify in **MongoDB Compass**: open `mongodb://127.0.0.1:27017`, expand database `swiftparcel`, open collection `hubs`, and confirm 3 documents exist with 6-digit `pincode` values and `Surat South Hub` having `isOperational: false`.
+
+### Business Rules
+- **Origin Hub Validation (`POST /api/v1/parcels`)**: Verifies `originHubId` exists and has `isOperational: true`; returns HTTP `400` if missing or inactive.
+- **Server-Side Charge Formula**:
+  - Standard: `50 + (20 × weightKg)`
+  - Express: `(50 + (20 × weightKg)) × 1.5`
+  - Final charge is rounded with `Math.round()`. Any client-supplied `charge` is ignored.
+- **Tracking ID Generation**: Generated server-side as `SP` + timestamp (`Date.now()`) + 4 random digits (`crypto.randomInt(1000, 10000)`), with duplicate-key collision retry handling.
+- **Parcel Status Progression (`PATCH /api/v1/parcels/:id/status`)**: Uses `FLOW = ['booked', 'in-transit', 'out-for-delivery', 'delivered']`. An agent may advance only by one step (`requestedIndex === currentIndex + 1`); backward, skipped, `delivered`, and `cancelled` transitions return HTTP `400`.
+- **My Parcels (`GET /api/v1/parcels/my`)**: Filters by `customerId: req.user.id`, sorts `{ createdAt: -1 }`, and uses `.populate('originHubId', 'name city')`.
+
+### Mongoose Error Handling
+- `ValidationError` → HTTP `400` with `{ success: false, message: "Validation failed.", errors: [...] }`
+- MongoDB duplicate key (`code: 11000`) → HTTP `409` with field-specific message (e.g. `"Email already exists."` or `"Tracking ID already exists."`)
+- `CastError` → HTTP `400` with `{ success: false, message: "Invalid MongoDB ID supplied." }`
+
+**Actual Database Validation Error Example** (`POST /api/v1/parcels` with `weightKg: 35`):
+```json
+{
+  "success": false,
+  "message": "Validation failed.",
+  "errors": [
+    "Weight cannot exceed 30 kg"
+  ]
+}
+```

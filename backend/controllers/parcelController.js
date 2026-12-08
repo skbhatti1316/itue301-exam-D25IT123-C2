@@ -1,23 +1,18 @@
 const crypto = require("crypto");
-const mongoose = require("mongoose");
 const Hub = require("../models/Hub");
 const Parcel = require("../models/Parcel");
 
-const NEXT_VALID_STATUS = {
-  booked: "in-transit",
-  "in-transit": "out-for-delivery",
-  "out-for-delivery": "delivered",
-};
+const FLOW = ["booked", "in-transit", "out-for-delivery", "delivered"];
 
 function generateTrackingId() {
-  const timePart = Date.now().toString(36).toUpperCase();
-  const randomPart = crypto.randomBytes(2).toString("hex").toUpperCase();
-  return `SWP-${timePart}-${randomPart}`;
+  const randomDigits = crypto.randomInt(1000, 10000);
+  return `SP${Date.now()}${randomDigits}`;
 }
 
 /**
  * Books a new parcel for the authenticated customer.
- * Calculates delivery charge and generates trackingId on the server.
+ * Validates origin hub existence and operational status, calculates charge
+ * on the server, and generates a unique trackingId.
  */
 async function createParcel(req, res, next) {
   try {
@@ -25,9 +20,16 @@ async function createParcel(req, res, next) {
 
     const hub = await Hub.findById(originHubId);
     if (!hub) {
-      return res.status(404).json({
+      return res.status(400).json({
         success: false,
-        message: "Origin hub not found.",
+        message: "Origin hub does not exist.",
+      });
+    }
+
+    if (!hub.isOperational) {
+      return res.status(400).json({
+        success: false,
+        message: "Selected origin hub is currently inactive.",
       });
     }
 
@@ -37,16 +39,28 @@ async function createParcel(req, res, next) {
       serviceType === "express" ? baseCharge * 1.5 : baseCharge
     );
 
-    const parcel = await Parcel.create({
-      trackingId: generateTrackingId(),
-      customer: req.user.id,
-      originHub: originHubId,
-      destinationCity: destinationCity.trim(),
-      weightKg: parsedWeight,
-      serviceType,
-      charge: calculatedCharge,
-      status: "booked",
-    });
+    let parcel = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        parcel = await Parcel.create({
+          trackingId: generateTrackingId(),
+          customerId: req.user.id,
+          originHubId: hub._id,
+          destinationCity: destinationCity.trim(),
+          weightKg: parsedWeight,
+          serviceType,
+          charge: calculatedCharge,
+          status: "booked",
+        });
+        break;
+      } catch (err) {
+        const isTrackingCollision =
+          err.code === 11000 && err.keyPattern && err.keyPattern.trackingId;
+        if (!isTrackingCollision || attempt === 2) {
+          throw err;
+        }
+      }
+    }
 
     return res.status(201).json({
       success: true,
@@ -60,12 +74,12 @@ async function createParcel(req, res, next) {
 
 /**
  * Lists parcels belonging to the authenticated customer, newest first,
- * with populated origin hub details.
+ * with originHubId populated (name and city only).
  */
 async function getMyParcels(req, res, next) {
   try {
-    const parcels = await Parcel.find({ customer: req.user.id })
-      .populate("originHub", "name city isOperational")
+    const parcels = await Parcel.find({ customerId: req.user.id })
+      .populate("originHubId", "name city")
       .sort({ createdAt: -1 });
 
     return res.status(200).json({
@@ -83,16 +97,7 @@ async function getMyParcels(req, res, next) {
  */
 async function cancelParcel(req, res, next) {
   try {
-    const { id } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid parcel ID format.",
-      });
-    }
-
-    const parcel = await Parcel.findById(id);
+    const parcel = await Parcel.findById(req.params.id);
     if (!parcel) {
       return res.status(404).json({
         success: false,
@@ -100,7 +105,7 @@ async function cancelParcel(req, res, next) {
       });
     }
 
-    if (parcel.customer.toString() !== req.user.id) {
+    if (parcel.customerId.toString() !== req.user.id) {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to cancel this parcel.",
@@ -127,20 +132,12 @@ async function cancelParcel(req, res, next) {
 }
 
 /**
- * Advances a parcel's status to the next valid checkpoint (agent-only).
+ * Advances a parcel's status forward by exactly one step (agent-only).
  * Allowed sequence: booked -> in-transit -> out-for-delivery -> delivered
  */
 async function updateParcelStatus(req, res, next) {
   try {
-    const { id } = req.params;
     const { status } = req.body || {};
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid parcel ID format.",
-      });
-    }
 
     if (typeof status !== "string" || !status.trim()) {
       return res.status(400).json({
@@ -149,7 +146,7 @@ async function updateParcelStatus(req, res, next) {
       });
     }
 
-    const parcel = await Parcel.findById(id);
+    const parcel = await Parcel.findById(req.params.id);
     if (!parcel) {
       return res.status(404).json({
         success: false,
@@ -157,8 +154,14 @@ async function updateParcelStatus(req, res, next) {
       });
     }
 
-    const expectedNext = NEXT_VALID_STATUS[parcel.status];
-    if (!expectedNext || status !== expectedNext) {
+    const currentIndex = FLOW.indexOf(parcel.status);
+    const requestedIndex = FLOW.indexOf(status);
+
+    if (
+      currentIndex === -1 ||
+      currentIndex === FLOW.length - 1 ||
+      requestedIndex !== currentIndex + 1
+    ) {
       return res.status(400).json({
         success: false,
         message: `Invalid status transition from '${parcel.status}' to '${status}'.`,
