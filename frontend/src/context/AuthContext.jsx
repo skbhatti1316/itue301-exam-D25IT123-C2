@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 
 const AuthContext = createContext(null);
 
@@ -14,21 +14,21 @@ export function AuthProvider({ children }) {
   });
 
   // Temporary frontend login for Task 1 (JWT authentication belongs to Task 3)
-  function login({ customer, token, role }) {
+  const login = useCallback(({ customer, token, role }) => {
     setAuth({
       customer,
       token,
       role,
     });
-  }
+  }, []);
 
-  function logout() {
+  const logout = useCallback(() => {
     setAuth({
       customer: null,
       token: null,
       role: null,
     });
-  }
+  }, []);
 
   return (
     <AuthContext.Provider

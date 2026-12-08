@@ -1,15 +1,24 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+
+const API_URL = import.meta.env.VITE_API_URL;
 
 /**
- * Parcel booking page with controlled inputs and live estimated charge
- * derived directly during render (no separate state for estimated charge).
+ * Parcel booking page with controlled inputs, live estimated charge
+ * derived directly during render, and POST /api/v1/parcels submission.
  */
 function BookParcelPage() {
-  const [originHub, setOriginHub] = useState("");
+  const [originHubId, setOriginHubId] = useState("");
   const [destinationCity, setDestinationCity] = useState("");
   const [weightKg, setWeightKg] = useState("");
   const [serviceType, setServiceType] = useState("standard");
-  const [notice, setNotice] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [bookedTrackingId, setBookedTrackingId] = useState("");
+
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
 
   // Derive estimated charge directly during rendering
   const parsedWeight = Number(weightKg);
@@ -23,11 +32,62 @@ function BookParcelPage() {
     estimatedCharge = Math.round(charge);
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    setNotice(
-      "Booking form validated locally. Backend parcel submission will be connected in Task 2."
-    );
+    if (submitting) return;
+
+    setError("");
+    setBookedTrackingId("");
+    setSubmitting(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/v1/parcels`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          originHubId: originHubId.trim(),
+          destinationCity: destinationCity.trim(),
+          weightKg: Number(weightKg),
+          serviceType,
+        }),
+      });
+
+      if (response.status === 401) {
+        logout();
+        navigate("/", { replace: true });
+        return;
+      }
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(
+          data?.message || "Unable to book parcel. Please try again."
+        );
+      }
+
+      const trackingId =
+        data?.trackingId || data?.parcel?.trackingId || data?.data?.trackingId;
+
+      if (!trackingId) {
+        throw new Error(
+          "Server did not return a tracking ID for this booking."
+        );
+      }
+
+      setBookedTrackingId(trackingId);
+      setOriginHubId("");
+      setDestinationCity("");
+      setWeightKg("");
+      setServiceType("standard");
+    } catch (err) {
+      setError(err.message || "Unable to book parcel. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -46,9 +106,9 @@ function BookParcelPage() {
             <input
               id="origin-hub"
               type="text"
-              value={originHub}
-              onChange={(e) => setOriginHub(e.target.value)}
-              placeholder="e.g. Anand Hub"
+              value={originHubId}
+              onChange={(e) => setOriginHubId(e.target.value)}
+              placeholder="e.g. Anand Hub ID"
               required
             />
           </div>
@@ -71,7 +131,7 @@ function BookParcelPage() {
               <input
                 id="weight-kg"
                 type="number"
-                min="0"
+                min="0.1"
                 step="0.1"
                 value={weightKg}
                 onChange={(e) => setWeightKg(e.target.value)}
@@ -99,18 +159,26 @@ function BookParcelPage() {
               Estimated charge: ₹{estimatedCharge}
             </p>
             <p className="estimate-formula">
-              Base ₹50 + ₹20/kg{serviceType === "express" ? " × 1.5 (Express)" : ""}
+              Base ₹50 + ₹20/kg
+              {serviceType === "express" ? " × 1.5 (Express)" : ""}
             </p>
           </div>
 
-          {notice && (
-            <div className="info-banner" role="status">
-              {notice}
+          {error && (
+            <div className="error-banner" role="alert">
+              {error}
             </div>
           )}
 
-          <button type="submit" className="btn-primary">
-            Book Parcel
+          {bookedTrackingId && (
+            <div className="success-banner" role="status">
+              Parcel booked successfully! Tracking ID:{" "}
+              <strong>{bookedTrackingId}</strong>
+            </div>
+          )}
+
+          <button type="submit" className="btn-primary" disabled={submitting}>
+            {submitting ? "Booking parcel…" : "Book Parcel"}
           </button>
         </form>
       </div>
