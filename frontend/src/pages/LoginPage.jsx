@@ -2,51 +2,116 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
+const API_URL = import.meta.env.VITE_API_URL;
+
 /**
- * Temporary frontend login page to demonstrate AuthContext in Task 1.
- * Real JWT authentication with the backend will be implemented in Task 3.
+ * Authenticates users against /api/v1/auth/login and supports
+ * new customer registration via /api/v1/auth/register.
  */
 function LoginPage() {
+  const [isRegisterMode, setIsRegisterMode] = useState(false);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("customer");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
   const { token, role: activeRole, customer, login } = useAuth();
   const navigate = useNavigate();
 
-  function handleSubmit(event) {
-    event.preventDefault();
+  function toggleMode() {
+    setIsRegisterMode((prev) => !prev);
+    setError("");
+    setSuccessMessage("");
+  }
 
-    if (!email.trim() || !password.trim()) {
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (submitting) return;
+
+    if (!email.trim() || !password) {
       setError("Please enter both email and password.");
       return;
     }
 
-    setError("");
-    login({
-      customer: { email: email.trim() },
-      token: "temp-task1-token",
-      role,
-    });
+    if (isRegisterMode && (!name.trim() || !phone.trim())) {
+      setError("Please enter your name and phone number.");
+      return;
+    }
 
-    if (role === "agent") {
-      navigate("/agent");
-    } else {
-      navigate("/my-parcels");
+    setError("");
+    setSuccessMessage("");
+    setSubmitting(true);
+
+    try {
+      if (isRegisterMode) {
+        const res = await fetch(`${API_URL}/api/v1/auth/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            email: email.trim(),
+            password,
+            phone: phone.trim(),
+          }),
+        });
+
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            data?.message || "Registration failed. Please try again."
+          );
+        }
+
+        setSuccessMessage(
+          "Account created successfully! Please sign in with your credentials."
+        );
+        setIsRegisterMode(false);
+        setPassword("");
+      } else {
+        const res = await fetch(`${API_URL}/api/v1/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+          }),
+        });
+
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            data?.message || "Invalid email or password."
+          );
+        }
+
+        login({
+          customer: data.customer,
+          token: data.token,
+          role: data.customer.role,
+        });
+
+        if (data.customer.role === "agent") {
+          navigate("/agent");
+        } else {
+          navigate("/my-parcels");
+        }
+      }
+    } catch (err) {
+      setError(err.message || "Authentication request failed.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
     <section className="page-container auth-page">
       <div className="card auth-card">
-        <div className="temp-banner" role="note">
-          <strong>Temporary Frontend Testing:</strong> This login simulates
-          authentication state in React Context only. Real JWT authentication
-          will be added in Task 3.
-        </div>
-
-        <h1 className="page-title">Sign in to SwiftParcel</h1>
+        <h1 className="page-title">
+          {isRegisterMode ? "Create SwiftParcel Account" : "Sign in to SwiftParcel"}
+        </h1>
         <p className="page-subtitle">
           Book couriers, track shipments, or manage parcel status updates.
         </p>
@@ -54,12 +119,45 @@ function LoginPage() {
         {token && (
           <div className="info-banner">
             Currently signed in as <strong>{customer?.email}</strong> (
-            <code>{activeRole}</code>). Submitting this form will switch the
-            active test session.
+            <code>{activeRole}</code>).
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="success-banner" role="status">
+            {successMessage}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="form-stack" noValidate>
+          {isRegisterMode && (
+            <>
+              <div className="form-group">
+                <label htmlFor="register-name">Full Name</label>
+                <input
+                  id="register-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Siddharth Bhatti"
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="register-phone">Phone Number</label>
+                <input
+                  id="register-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="e.g. 9876543210"
+                  required
+                />
+              </div>
+            </>
+          )}
+
           <div className="form-group">
             <label htmlFor="login-email">Email Address</label>
             <input
@@ -79,21 +177,9 @@ function LoginPage() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter any temporary password"
+              placeholder="Enter your password"
               required
             />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="login-role">Test Role (Temporary)</label>
-            <select
-              id="login-role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-            >
-              <option value="customer">Customer</option>
-              <option value="agent">Agent</option>
-            </select>
           </div>
 
           {error && (
@@ -102,8 +188,28 @@ function LoginPage() {
             </p>
           )}
 
-          <button type="submit" className="btn-primary btn-full">
-            Sign In (Test Mode)
+          <button
+            type="submit"
+            className="btn-primary btn-full"
+            disabled={submitting}
+          >
+            {submitting
+              ? isRegisterMode
+                ? "Creating account…"
+                : "Signing in…"
+              : isRegisterMode
+                ? "Create Account"
+                : "Sign In"}
+          </button>
+
+          <button
+            type="button"
+            className="btn-outline btn-full"
+            onClick={toggleMode}
+          >
+            {isRegisterMode
+              ? "Already have an account? Sign In"
+              : "New customer? Create an account"}
           </button>
         </form>
       </div>

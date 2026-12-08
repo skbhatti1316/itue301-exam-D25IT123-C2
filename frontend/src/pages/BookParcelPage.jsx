@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
 /**
- * Parcel booking page with controlled inputs, live estimated charge
- * derived directly during render, and POST /api/v1/parcels submission.
+ * Parcel booking page with controlled inputs, live hubs from GET /api/v1/hubs,
+ * live estimated charge derived during render, and POST /api/v1/parcels submission.
  */
 function BookParcelPage() {
+  const [hubs, setHubs] = useState([]);
+  const [hubsLoading, setHubsLoading] = useState(true);
   const [originHubId, setOriginHubId] = useState("");
   const [destinationCity, setDestinationCity] = useState("");
   const [weightKg, setWeightKg] = useState("");
@@ -19,6 +21,44 @@ function BookParcelPage() {
 
   const { token, logout } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function fetchHubs() {
+      try {
+        const response = await fetch(`${API_URL}/api/v1/hubs`);
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.message || "Unable to load hubs.");
+        }
+        const hubList = data?.hubs || [];
+        if (!ignore) {
+          setHubs(hubList);
+          const firstOperational = hubList.find((h) => h.isOperational);
+          if (firstOperational) {
+            setOriginHubId(firstOperational._id);
+          } else if (hubList[0]) {
+            setOriginHubId(hubList[0]._id);
+          }
+        }
+      } catch (err) {
+        if (!ignore) {
+          setError(err.message || "Unable to load courier hubs.");
+        }
+      } finally {
+        if (!ignore) {
+          setHubsLoading(false);
+        }
+      }
+    }
+
+    fetchHubs();
+
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   // Derive estimated charge directly during rendering
   const parsedWeight = Number(weightKg);
@@ -64,8 +104,13 @@ function BookParcelPage() {
       const data = await response.json().catch(() => null);
 
       if (!response.ok) {
+        const validationDetails = Array.isArray(data?.errors)
+          ? data.errors.join(", ")
+          : "";
         throw new Error(
-          data?.message || "Unable to book parcel. Please try again."
+          validationDetails ||
+            data?.message ||
+            "Unable to book parcel. Please try again."
         );
       }
 
@@ -79,7 +124,6 @@ function BookParcelPage() {
       }
 
       setBookedTrackingId(trackingId);
-      setOriginHubId("");
       setDestinationCity("");
       setWeightKg("");
       setServiceType("standard");
@@ -103,14 +147,26 @@ function BookParcelPage() {
         <form onSubmit={handleSubmit} className="card form-stack">
           <div className="form-group">
             <label htmlFor="origin-hub">Origin Hub</label>
-            <input
+            <select
               id="origin-hub"
-              type="text"
               value={originHubId}
               onChange={(e) => setOriginHubId(e.target.value)}
-              placeholder="e.g. Anand Hub ID"
+              disabled={hubsLoading}
               required
-            />
+            >
+              {hubsLoading ? (
+                <option value="">Loading hubs…</option>
+              ) : hubs.length === 0 ? (
+                <option value="">No hubs available</option>
+              ) : (
+                hubs.map((hub) => (
+                  <option key={hub._id} value={hub._id}>
+                    {hub.name} — {hub.city} ({hub.pincode})
+                    {!hub.isOperational ? " [Inactive]" : ""}
+                  </option>
+                ))
+              )}
+            </select>
           </div>
 
           <div className="form-group">
@@ -132,6 +188,7 @@ function BookParcelPage() {
                 id="weight-kg"
                 type="number"
                 min="0.1"
+                max="30"
                 step="0.1"
                 value={weightKg}
                 onChange={(e) => setWeightKg(e.target.value)}
@@ -177,7 +234,11 @@ function BookParcelPage() {
             </div>
           )}
 
-          <button type="submit" className="btn-primary" disabled={submitting}>
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={submitting || hubsLoading || !originHubId}
+          >
             {submitting ? "Booking parcel…" : "Book Parcel"}
           </button>
         </form>

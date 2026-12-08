@@ -23,9 +23,9 @@ Task 1 and Task 2 frontend implementation completed.
 | Build | Main JS bundle size |
 |---|---|
 | Before lazy loading | 271.13 kB (gzip: 85.47 kB) |
-| After lazy loading | 272.56 kB (gzip: 86.11 kB) |
+| After lazy loading | 274.56 kB (gzip: 86.60 kB) |
 
-- Separate `AgentPanel` chunk: `dist/assets/AgentPanel-CMB3lXrP.js` (`0.66 kB`, gzip: `0.34 kB`)
+- Separate `AgentPanel` chunk: `dist/assets/AgentPanel-BoOA8nlP.js` (`3.97 kB`, gzip: `1.41 kB`)
 
 ## Task 3 — REST API and JWT Authentication
 
