@@ -140,3 +140,46 @@ To verify in **MongoDB Compass**: open `mongodb://127.0.0.1:27017`, expand datab
   ]
 }
 ```
+
+## Task 5 — Caching, Event-Driven Asynchronous Processing and Scaling Analysis
+
+### In-Memory Caching (`node-cache`)
+- **Cache Setup (`backend/config/cache.js`)**: Shared `NodeCache` instance configured with `stdTTL: 60` (60-second automatic expiration).
+- **Cache Key**: `hubs:all` for `GET /api/v1/hubs`.
+- **MISS / HIT Flow**:
+  - On cache miss, `GET /api/v1/hubs` queries MongoDB, stores the hub list in `cache` for 60 seconds, and sets response header `X-Cache: MISS`.
+  - On cache hit, `GET /api/v1/hubs` skips MongoDB completely, returns the cached list, and sets response header `X-Cache: HIT`.
+- **Cache Invalidation (`PATCH /api/v1/hubs/:id`)**: Agent-only toggle updates `isOperational` in MongoDB first and calls `cache.del('hubs:all')` only after a successful save (never on failure). The next `GET /api/v1/hubs` returns `X-Cache: MISS` with updated hub data.
+
+### Cache Performance Evidence (`GET /api/v1/hubs`)
+Measured from live server `requestLogger` timings across 6 requests (`PATCH /api/v1/hubs/:id` executed before requests 4 and 6 to produce genuine cache misses):
+
+| Request | Cache Status | Response Time |
+|---|---|---|
+| 1 | MISS | 8.55 ms |
+| 2 | HIT | 1.47 ms |
+| 3 | HIT | 0.51 ms |
+| 4 | MISS | 3.00 ms |
+| 5 | HIT | 0.90 ms |
+| 6 | MISS | 2.04 ms |
+| Average MISS | — | 4.53 ms |
+| Average HIT | — | 0.96 ms |
+
+*(To record Postman/Thunder Client GUI round-trip screenshots: send 3 requests to `GET http://localhost:5000/api/v1/hubs`, run `PATCH /api/v1/hubs/:id` with an agent token before requests 4 and 6, and inspect the `X-Cache` header and Postman time badge.)*
+
+**Interpretation**: The average `HIT` response time (`0.96 ms`) is nearly 4.7× faster than the average `MISS` response time (`4.53 ms`) because cached requests read directly from RAM and bypass MongoDB query execution.
+
+### Event-Driven Asynchronous Processing (`EventEmitter`)
+- **Shared Emitter (`backend/events/parcelEvents.js`)**: Exports a single shared `ParcelEvents` instance extending Node.js `EventEmitter`.
+- **Notification Listener (`backend/listeners/notificationListener.js`)**: Registered once at startup in `backend/server.js` via `require('./listeners/notificationListener')`. Listens for `parcel-booked` (`{ trackingId, destinationCity, email }`), logs `[NOTIFY] start`, waits 2 seconds to simulate sending an SMS, and logs `[NOTIFY] done` inside a `try/catch` block so listener errors never crash Express.
+- **Non-Blocking Booking (`POST /api/v1/parcels`)**: Emits `parcel-booked` only after the parcel saves to MongoDB and sends HTTP `201` immediately without awaiting the 2-second simulation.
+
+**Actual Captured Console Evidence**:
+```text
+[NOTIFY] start | 2026-12-08T09:31:31.394Z | trackingId=SP17967222913812943 | destination=Ahmedabad | email=t5_cust@swiftparcel.test
+[POST] [/api/v1/parcels] [201] [24.22 ms]
+[NOTIFY] done | 2026-12-08T09:31:33.396Z | trackingId=SP17967222913812943 | SMS sent to t5_cust@swiftparcel.test
+```
+
+### Scaling Analysis — Three Backend Instances
+If three SwiftParcel backend instances run behind a load balancer, each process has its own isolated `node-cache`, so an agent updating a hub on Instance A only invalidates Instance A's memory while Instances B and C continue serving stale hub data until TTL expiry. Similarly, an in-process `EventEmitter` only exists inside the single Node.js process that emitted the event, meaning notifications are not distributed across instances and are lost if that process crashes before the 2-second task finishes. To scale horizontally with stateless service design, backend instances should not depend on local process memory for shared state or background work: replace `node-cache` with a shared **Redis** cache and replace in-process `EventEmitter` with a durable message broker such as **RabbitMQ** or **Kafka**.
